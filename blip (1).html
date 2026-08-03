@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blip — send big files, instantly</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+<style>
+  :root{
+    --ink:#0E1420;
+    --panel:#141B2B;
+    --panel-raised:#1B2438;
+    --line:#2A3550;
+    --signal:#4FE0C4;
+    --signal-dim:#2A6B5E;
+    --amber:#F5A623;
+    --text:#E7ECF5;
+    --text-dim:#8592AC;
+    --danger:#F0555A;
+    --radius:14px;
+    --mono: 'SF Mono', 'Roboto Mono', ui-monospace, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:
+      radial-gradient(ellipse at 20% -10%, rgba(79,224,196,0.10), transparent 45%),
+      radial-gradient(ellipse at 100% 10%, rgba(79,224,196,0.06), transparent 40%),
+      var(--ink);
+    color:var(--text);
+    font-family:var(--sans);
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:32px 16px 60px;
+  }
+  .wrap{width:100%;max-width:480px;}
+
+  header{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    margin-bottom:34px;
+  }
+  .mark{
+    width:34px;height:34px;
+    border-radius:9px;
+    background:linear-gradient(135deg, var(--signal), #2FA88E);
+    position:relative;
+    flex-shrink:0;
+  }
+  .mark::after{
+    content:"";
+    position:absolute;
+    inset:9px;
+    border-radius:50%;
+    background:var(--ink);
+  }
+  .wordmark{font-size:20px;font-weight:700;letter-spacing:-0.02em;}
+  .tag{font-size:12px;color:var(--text-dim);margin-left:auto;font-family:var(--mono);}
+
+  .tabs{
+    display:flex;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    padding:4px;
+    margin-bottom:20px;
+  }
+  .tab{
+    flex:1;
+    text-align:center;
+    padding:11px 0;
+    border-radius:10px;
+    font-size:14px;
+    font-weight:600;
+    color:var(--text-dim);
+    cursor:pointer;
+    transition:all .15s ease;
+    user-select:none;
+  }
+  .tab.active{
+    background:var(--panel-raised);
+    color:var(--text);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+
+  .card{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    padding:26px;
+    position:relative;
+    overflow:hidden;
+  }
+
+  .panel{display:none;}
+  .panel.active{display:block;}
+
+  .drop{
+    border:1.5px dashed var(--line);
+    border-radius:12px;
+    padding:36px 20px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s ease, background .15s ease;
+  }
+  .drop:hover, .drop.drag{
+    border-color:var(--signal);
+    background:rgba(79,224,196,0.04);
+  }
+  .drop svg{margin-bottom:10px;opacity:.8;}
+  .drop-label{font-size:14px;font-weight:600;margin-bottom:4px;}
+  .drop-sub{font-size:12px;color:var(--text-dim);}
+  input[type=file]{display:none;}
+
+  .file-chip{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    background:var(--panel-raised);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:12px 14px;
+    margin-top:14px;
+  }
+  .file-ic{
+    width:34px;height:34px;border-radius:8px;
+    background:rgba(79,224,196,0.12);
+    display:flex;align-items:center;justify-content:center;
+    flex-shrink:0;
+  }
+  .file-meta{flex:1;min-width:0;}
+  .file-name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .file-size{font-size:11px;color:var(--text-dim);font-family:var(--mono);}
+
+  .code-box{
+    text-align:center;
+    margin:22px 0 6px;
+  }
+  .code-label{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--text-dim);margin-bottom:10px;}
+  .code{
+    font-family:var(--mono);
+    font-size:30px;
+    font-weight:700;
+    letter-spacing:.08em;
+    color:var(--signal);
+    background:var(--panel-raised);
+    border:1px solid var(--signal-dim);
+    border-radius:10px;
+    padding:14px 10px;
+    cursor:pointer;
+    user-select:all;
+  }
+  .code-hint{font-size:11px;color:var(--text-dim);margin-top:8px;}
+
+  button{
+    font-family:var(--sans);
+    font-size:14px;
+    font-weight:600;
+    border:none;
+    border-radius:10px;
+    padding:13px 18px;
+    cursor:pointer;
+    width:100%;
+    transition:transform .1s ease, opacity .15s ease;
+  }
+  button:active{transform:scale(0.98);}
+  button:disabled{opacity:.4;cursor:not-allowed;}
+  .btn-primary{background:var(--signal);color:#08211C;}
+  .btn-primary:hover:not(:disabled){opacity:.92;}
+  .btn-ghost{background:transparent;border:1px solid var(--line);color:var(--text);margin-top:10px;}
+
+  input[type=text].code-input{
+    width:100%;
+    font-family:var(--mono);
+    font-size:22px;
+    letter-spacing:.1em;
+    text-align:center;
+    text-transform:uppercase;
+    background:var(--panel-raised);
+    border:1px solid var(--line);
+    border-radius:10px;
+    color:var(--text);
+    padding:14px 10px;
+    margin-bottom:14px;
+  }
+  input[type=text].code-input:focus{outline:none;border-color:var(--signal);}
+
+  .status-row{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    font-size:12px;
+    color:var(--text-dim);
+    margin-top:16px;
+    font-family:var(--mono);
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--text-dim);flex-shrink:0;}
+  .dot.live{background:var(--signal);box-shadow:0 0 0 0 rgba(79,224,196,0.6);animation:pulse 1.6s infinite;}
+  .dot.err{background:var(--danger);}
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(79,224,196,0.5);}
+    70%{box-shadow:0 0 0 8px rgba(79,224,196,0);}
+    100%{box-shadow:0 0 0 0 rgba(79,224,196,0);}
+  }
+
+  .beam{
+    display:flex;align-items:center;justify-content:center;gap:14px;
+    margin:22px 0;
+  }
+  .node{
+    width:44px;height:44px;border-radius:10px;
+    background:var(--panel-raised);border:1px solid var(--line);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .node.on{border-color:var(--signal);box-shadow:0 0 0 3px rgba(79,224,196,0.12);}
+  .link{
+    flex:1;height:2px;
+    background:linear-gradient(90deg, var(--line), var(--line));
+    position:relative;
+    overflow:hidden;
+    border-radius:2px;
+  }
+  .link.on::after{
+    content:"";
+    position:absolute;top:0;left:-40%;width:40%;height:100%;
+    background:linear-gradient(90deg, transparent, var(--signal), transparent);
+    animation:travel 1.1s linear infinite;
+  }
+  @keyframes travel{
+    0%{left:-40%;}
+    100%{left:100%;}
+  }
+
+  .progress-wrap{margin-top:18px;}
+  .progress-top{display:flex;justify-content:space-between;font-size:11px;color:var(--text-dim);font-family:var(--mono);margin-bottom:6px;}
+  .progress-track{
+    height:8px;border-radius:5px;background:var(--panel-raised);
+    border:1px solid var(--line);overflow:hidden;
+  }
+  .progress-fill{
+    height:100%;width:0%;
+    background:linear-gradient(90deg, var(--signal-dim), var(--signal));
+    border-radius:5px;
+    transition:width .12s linear;
+  }
+
+  .footnote{
+    text-align:center;
+    font-size:11px;
+    color:var(--text-dim);
+    margin-top:22px;
+    line-height:1.6;
+  }
+  .footnote b{color:var(--text);}
+
+  a.dl{
+    display:block;
+    text-decoration:none;
+    text-align:center;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="mark"></div>
+    <div class="wordmark">Blip</div>
+    <div class="tag">peer to peer</div>
+  </header>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="send">Send</div>
+    <div class="tab" data-tab="receive">Receive</div>
+  </div>
+
+  <div class="card">
+
+    <!-- SEND PANEL -->
+    <div class="panel active" id="panel-send">
+      <div id="send-step-pick">
+        <div class="drop" id="dropzone">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#4FE0C4" stroke-width="1.8"><path d="M12 3v12m0-12l4 4m-4-4l-4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <div class="drop-label">Choose a file, or drop it here</div>
+          <div class="drop-sub">Any size. It goes straight to the other device.</div>
+        </div>
+        <input type="file" id="fileInput">
+        <div id="fileChipHolder"></div>
+        <button class="btn-primary" id="startSendBtn" style="margin-top:16px;" disabled>Get a code</button>
+      </div>
+
+      <div id="send-step-wait" style="display:none;">
+        <div class="code-box">
+          <div class="code-label">Share this code</div>
+          <div class="code" id="sendCode">――――――</div>
+          <div class="code-hint">Tap the code to copy · it only works while this tab is open</div>
+        </div>
+        <div class="beam">
+          <div class="node on" id="nodeA">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4FE0C4" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8"/></svg>
+          </div>
+          <div class="link" id="linkAB"></div>
+          <div class="node" id="nodeB">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8592AC" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/></svg>
+          </div>
+        </div>
+        <div class="status-row"><div class="dot live" id="sendDot"></div><span id="sendStatus">Waiting for the other device to connect…</span></div>
+        <div class="progress-wrap" id="sendProgressWrap" style="display:none;">
+          <div class="progress-top"><span id="sendPct">0%</span><span id="sendSpeed"></span></div>
+          <div class="progress-track"><div class="progress-fill" id="sendFill"></div></div>
+        </div>
+        <button class="btn-ghost" id="cancelSendBtn">Cancel</button>
+      </div>
+    </div>
+
+    <!-- RECEIVE PANEL -->
+    <div class="panel" id="panel-receive">
+      <div id="recv-step-code">
+        <div class="code-label" style="text-align:center;margin-bottom:10px;">Enter the code you were sent</div>
+        <input type="text" class="code-input" id="recvCodeInput" maxlength="6" placeholder="ABC123">
+        <button class="btn-primary" id="connectBtn">Connect</button>
+      </div>
+
+      <div id="recv-step-wait" style="display:none;">
+        <div class="beam">
+          <div class="node" id="rNodeA">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8592AC" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8"/></svg>
+          </div>
+          <div class="link" id="rLink"></div>
+          <div class="node on" id="rNodeB">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4FE0C4" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/></svg>
+          </div>
+        </div>
+        <div class="status-row"><div class="dot live" id="recvDot"></div><span id="recvStatus">Connecting…</span></div>
+
+        <div id="incomingChip"></div>
+
+        <div class="progress-wrap" id="recvProgressWrap" style="display:none;">
+          <div class="progress-top"><span id="recvPct">0%</span><span id="recvSpeed"></span></div>
+          <div class="progress-track"><div class="progress-fill" id="recvFill"></div></div>
+        </div>
+
+        <div id="downloadHolder" style="margin-top:14px;"></div>
+        <button class="btn-ghost" id="cancelRecvBtn">Back</button>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="footnote">
+    <b>How Blip works:</b> your file never touches a server. Once both sides connect, it streams directly between the two devices over an encrypted WebRTC channel. Close the sender's tab and the transfer stops.
+  </div>
+</div>
+
+<script>
+// Warn loudly if this page was opened as a local file rather than served over http/https —
+// several browsers restrict outbound connections from file:// pages, which breaks the
+// relay/signaling connection before it even attempts NAT traversal.
+if(location.protocol === 'file:'){
+  window.addEventListener('DOMContentLoaded', ()=>{
+    const b = document.createElement('div');
+    b.style.cssText = 'background:#3a1f1f;border:1px solid #F0555A;color:#ffd9d9;font-size:12px;padding:10px 14px;border-radius:10px;margin-bottom:16px;line-height:1.5;';
+    b.innerHTML = '<b>Heads up:</b> this page is open as a local file (file://…). Some browsers block the connection Blip needs from local files. For it to work reliably — especially between two different devices — this file needs to be served from a real URL. See the note at the bottom of the page.';
+    document.querySelector('.wrap').insertBefore(b, document.querySelector('header'));
+  });
+}
+
+// ---------- shared peer config (STUN + free TURN relay for cross-network NAT traversal) ----------
+const PEER_CONFIG = {
+  debug: 2,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+      { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+    ]
+  }
+};
+
+// ---------- helpers ----------
+function fmtBytes(n){
+  if(n < 1024) return n + " B";
+  const u = ["KB","MB","GB","TB"];
+  let i=-1;
+  do{ n/=1024; i++; }while(n>=1024 && i<u.length-1);
+  return n.toFixed(n<10?1:0) + " " + u[i];
+}
+function fmtSpeed(bps){
+  return fmtBytes(bps) + "/s";
+}
+function genCode(){
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "";
+  for(let i=0;i<6;i++) out += chars[Math.floor(Math.random()*chars.length)];
+  return out;
+}
+function fileIconSvg(){
+  return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4FE0C4" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+}
+
+// ---------- tabs ----------
+document.querySelectorAll('.tab').forEach(t=>{
+  t.addEventListener('click', ()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('panel-'+t.dataset.tab).classList.add('active');
+  });
+});
+
+// ---------- SENDER ----------
+const CHUNK_SIZE = 64 * 1024; // 64KB chunks over the data channel
+let selectedFile = null;
+let sendPeer = null;
+let sendConn = null;
+
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const fileChipHolder = document.getElementById('fileChipHolder');
+const startSendBtn = document.getElementById('startSendBtn');
+
+dropzone.addEventListener('click', ()=>fileInput.click());
+dropzone.addEventListener('dragover', e=>{e.preventDefault(); dropzone.classList.add('drag');});
+dropzone.addEventListener('dragleave', ()=>dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e=>{
+  e.preventDefault();
+  dropzone.classList.remove('drag');
+  if(e.dataTransfer.files.length) setSelectedFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', ()=>{
+  if(fileInput.files.length) setSelectedFile(fileInput.files[0]);
+});
+
+function setSelectedFile(f){
+  selectedFile = f;
+  fileChipHolder.innerHTML = `
+    <div class="file-chip">
+      <div class="file-ic">${fileIconSvg()}</div>
+      <div class="file-meta">
+        <div class="file-name">${f.name}</div>
+        <div class="file-size">${fmtBytes(f.size)}</div>
+      </div>
+    </div>`;
+  startSendBtn.disabled = false;
+}
+
+startSendBtn.addEventListener('click', ()=>{
+  if(!selectedFile) return;
+  document.getElementById('send-step-pick').style.display='none';
+  document.getElementById('send-step-wait').style.display='block';
+
+  const code = genCode();
+  document.getElementById('sendCode').textContent = '――――――';
+  document.getElementById('sendStatus').textContent = 'Setting up connection…';
+
+  sendPeer = new Peer('blip-' + code.toLowerCase(), PEER_CONFIG);
+
+  sendPeer.on('open', ()=>{
+    // Only reveal the code once we're actually registered — sharing it earlier
+    // is the most common cause of "peer not found" on the receiving end.
+    document.getElementById('sendCode').textContent = code;
+    document.getElementById('sendStatus').textContent = 'Waiting for the other device to connect…';
+    document.getElementById('sendCode').addEventListener('click', ()=>{
+      navigator.clipboard.writeText(code);
+      document.getElementById('sendStatus').textContent = 'Code copied';
+      setTimeout(()=>{ if(!sendConn) document.getElementById('sendStatus').textContent='Waiting for the other device to connect…'; }, 1200);
+    });
+  });
+
+  sendPeer.on('connection', (conn)=>{
+    sendConn = conn;
+    conn.on('open', ()=>{
+      document.getElementById('sendStatus').textContent = 'Connected — sending file…';
+      document.getElementById('nodeB').classList.add('on');
+      document.getElementById('linkAB').classList.add('on');
+      document.getElementById('sendProgressWrap').style.display='block';
+      conn.send({type:'meta', name: selectedFile.name, size: selectedFile.size, mime: selectedFile.type});
+      sendFileInChunks(conn, selectedFile);
+    });
+    conn.on('error', (err)=>{
+      document.getElementById('sendStatus').textContent = 'Connection error: ' + (err.type || err.message || 'unknown');
+    });
+  });
+
+  sendPeer.on('disconnected', ()=>{
+    document.getElementById('sendStatus').textContent = 'Lost connection to relay — reconnecting…';
+    sendPeer.reconnect();
+  });
+
+  sendPeer.on('error', (err)=>{
+    console.error('Blip peer error:', err);
+    document.getElementById('sendDot').classList.remove('live');
+    document.getElementById('sendDot').classList.add('err');
+    if(err.type === 'unavailable-id'){
+      document.getElementById('sendStatus').textContent = 'That code is in use — refresh and try again';
+    } else if(err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed'){
+      document.getElementById('sendStatus').textContent = location.protocol === 'file:'
+        ? 'Can\'t reach the relay server — this usually means the page needs to be hosted at a real URL instead of opened as a local file (see note below)'
+        : 'Can\'t reach the relay server (' + (err.message || err.type) + ') — try again in a moment';
+    } else {
+      document.getElementById('sendStatus').textContent = 'Error: ' + err.type + (err.message ? (' — ' + err.message) : '');
+    }
+  });
+});
+
+async function sendFileInChunks(conn, file){
+  const total = file.size;
+  let offset = 0;
+  let lastTime = Date.now();
+  let lastOffset = 0;
+
+  function sendNext(){
+    if(offset >= total){
+      conn.send({type:'done'});
+      document.getElementById('sendStatus').textContent = 'Transfer complete';
+      document.getElementById('sendFill').style.width = '100%';
+      document.getElementById('sendPct').textContent = '100%';
+      return;
+    }
+    // backpressure: wait if bufferedAmount is high
+    if(conn.dataChannel && conn.dataChannel.bufferedAmount > 4 * 1024 * 1024){
+      setTimeout(sendNext, 30);
+      return;
+    }
+    const slice = file.slice(offset, offset + CHUNK_SIZE);
+    const reader = new FileReader();
+    reader.onload = () => {
+      conn.send({type:'chunk', data: reader.result});
+      offset += slice.size;
+
+      const now = Date.now();
+      if(now - lastTime > 200){
+        const bps = (offset - lastOffset) / ((now - lastTime)/1000);
+        document.getElementById('sendSpeed').textContent = fmtSpeed(bps);
+        lastTime = now; lastOffset = offset;
+      }
+      const pct = Math.floor((offset/total)*100);
+      document.getElementById('sendFill').style.width = pct + '%';
+      document.getElementById('sendPct').textContent = pct + '%';
+
+      sendNext();
+    };
+    reader.readAsArrayBuffer(slice);
+  }
+  sendNext();
+}
+
+document.getElementById('cancelSendBtn').addEventListener('click', ()=>{
+  if(sendPeer) sendPeer.destroy();
+  location.reload();
+});
+
+// ---------- RECEIVER ----------
+let recvPeer = null;
+let recvConn = null;
+let incomingMeta = null;
+let receivedChunks = [];
+let receivedBytes = 0;
+let recvLastTime = 0;
+let recvLastBytes = 0;
+
+document.getElementById('connectBtn').addEventListener('click', ()=>{
+  const codeRaw = document.getElementById('recvCodeInput').value.trim().toLowerCase();
+  if(!codeRaw) return;
+  document.getElementById('recv-step-code').style.display='none';
+  document.getElementById('recv-step-wait').style.display='block';
+
+  document.getElementById('recvStatus').textContent = 'Connecting to relay…';
+  recvPeer = new Peer(PEER_CONFIG);
+  recvPeer.on('open', ()=>{
+    document.getElementById('recvStatus').textContent = 'Looking for sender…';
+    recvConn = recvPeer.connect('blip-' + codeRaw, {reliable:true});
+
+    // If the sender's ID hasn't registered yet, or is unreachable, PeerJS
+    // can hang silently instead of firing an error — so we time it out.
+    const connectTimeout = setTimeout(()=>{
+      if(!recvConn.open){
+        document.getElementById('recvStatus').textContent = 'Timed out — double check the code and that the sender\'s tab is still open';
+        document.getElementById('recvDot').classList.remove('live');
+        document.getElementById('recvDot').classList.add('err');
+      }
+    }, 15000);
+
+    recvConn.on('open', ()=>{
+      clearTimeout(connectTimeout);
+      document.getElementById('recvStatus').textContent = 'Connected — waiting for file…';
+      document.getElementById('rNodeA').classList.add('on');
+      document.getElementById('rLink').classList.add('on');
+    });
+    recvConn.on('data', handleIncomingData);
+    recvConn.on('error', (err)=>{
+      document.getElementById('recvStatus').textContent = 'Connection error: ' + (err.type || err.message || 'unknown');
+      document.getElementById('recvDot').classList.remove('live');
+      document.getElementById('recvDot').classList.add('err');
+    });
+    recvConn.on('close', ()=>{
+      if(!incomingMeta || receivedBytes < (incomingMeta.size||0)){
+        document.getElementById('recvStatus').textContent = 'Sender disconnected';
+        document.getElementById('recvDot').classList.remove('live');
+        document.getElementById('recvDot').classList.add('err');
+      }
+    });
+  });
+  recvPeer.on('disconnected', ()=>{
+    recvPeer.reconnect();
+  });
+  recvPeer.on('error', (err)=>{
+    console.error('Blip peer error:', err);
+    document.getElementById('recvDot').classList.remove('live');
+    document.getElementById('recvDot').classList.add('err');
+    if(err.type === 'peer-unavailable'){
+      document.getElementById('recvStatus').textContent = 'No sender found for that code — make sure their code screen is still open';
+    } else if(err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed'){
+      document.getElementById('recvStatus').textContent = location.protocol === 'file:'
+        ? 'Can\'t reach the relay server — this usually means the page needs to be hosted at a real URL instead of opened as a local file (see note below)'
+        : 'Can\'t reach the relay server (' + (err.message || err.type) + ') — try again in a moment';
+    } else {
+      document.getElementById('recvStatus').textContent = 'Error: ' + err.type + (err.message ? (' — ' + err.message) : '');
+    }
+  });
+});
+
+function handleIncomingData(msg){
+  if(msg.type === 'meta'){
+    incomingMeta = msg;
+    receivedChunks = [];
+    receivedBytes = 0;
+    recvLastTime = Date.now();
+    recvLastBytes = 0;
+    document.getElementById('incomingChip').innerHTML = `
+      <div class="file-chip">
+        <div class="file-ic">${fileIconSvg()}</div>
+        <div class="file-meta">
+          <div class="file-name">${msg.name}</div>
+          <div class="file-size">${fmtBytes(msg.size)}</div>
+        </div>
+      </div>`;
+    document.getElementById('recvProgressWrap').style.display='block';
+    document.getElementById('recvStatus').textContent = 'Receiving…';
+  } else if(msg.type === 'chunk'){
+    receivedChunks.push(msg.data);
+    receivedBytes += msg.data.byteLength;
+    const total = incomingMeta ? incomingMeta.size : 1;
+    const pct = Math.floor((receivedBytes/total)*100);
+    document.getElementById('recvFill').style.width = pct + '%';
+    document.getElementById('recvPct').textContent = pct + '%';
+
+    const now = Date.now();
+    if(now - recvLastTime > 200){
+      const bps = (receivedBytes - recvLastBytes) / ((now - recvLastTime)/1000);
+      document.getElementById('recvSpeed').textContent = fmtSpeed(bps);
+      recvLastTime = now; recvLastBytes = receivedBytes;
+    }
+  } else if(msg.type === 'done'){
+    document.getElementById('recvStatus').textContent = 'Transfer complete';
+    document.getElementById('recvFill').style.width = '100%';
+    document.getElementById('recvPct').textContent = '100%';
+    const blob = new Blob(receivedChunks, {type: incomingMeta.mime || 'application/octet-stream'});
+    const url = URL.createObjectURL(blob);
+    document.getElementById('downloadHolder').innerHTML = `
+      <a class="dl" href="${url}" download="${incomingMeta.name}">
+        <button class="btn-primary">Save ${incomingMeta.name}</button>
+      </a>`;
+  }
+}
+
+document.getElementById('cancelRecvBtn').addEventListener('click', ()=>{
+  if(recvPeer) recvPeer.destroy();
+  location.reload();
+});
+</script>
+</body>
+</html>
